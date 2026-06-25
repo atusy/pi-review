@@ -70,3 +70,14 @@ pi-review --provider openai --model gpt-4o exec --limit 2 "Review error handling
 ## Environment variables
 
 - `PI_REVIEW_PI_BIN`: override the path to the `pi-coding-agent` executable (default: resolved from the installed package, or `pi` on PATH)
+- `PI_REVIEW_TIMEOUT_MS`: per-child timeout in milliseconds (default: no timeout)
+
+## Development
+
+```bash
+npm install
+npm test        # builds TypeScript and runs the test suite
+npm run build   # compile src/ to dist/
+```
+
+The source is written in TypeScript under `src/` and compiled to CommonJS in `dist/`.
