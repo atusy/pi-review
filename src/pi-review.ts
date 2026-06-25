@@ -136,13 +136,39 @@ function getPiCommand(): { cmd: string; baseArgs: string[] } {
   return { cmd: bin, baseArgs: [] };
 }
 
-function runPi(extraArgs: string[], stdinText?: string): Promise<string> {
+class PiProcessError extends Error {
+  stdout: string;
+  stderr: string;
+  code: number | null;
+
+  constructor(message: string, stdout: string, stderr: string, code: number | null) {
+    super(message);
+    this.stdout = stdout;
+    this.stderr = stderr;
+    this.code = code;
+  }
+}
+
+interface RunPiOptions {
+  timeoutMs?: number;
+}
+
+function runPi(extraArgs: string[], stdinText?: string, options: RunPiOptions = {}): Promise<string> {
   const { cmd, baseArgs } = getPiCommand();
   const args = [...baseArgs, ...extraArgs];
+
+  const configuredTimeout = process.env.PI_REVIEW_TIMEOUT_MS
+    ? Number(process.env.PI_REVIEW_TIMEOUT_MS)
+    : undefined;
+  const timeoutMs = options.timeoutMs ?? configuredTimeout ?? 0;
+
+  const abortController = timeoutMs > 0 ? new AbortController() : undefined;
+  const timeoutId = abortController ? setTimeout(() => abortController.abort(), timeoutMs) : undefined;
 
   return new Promise((resolve, reject) => {
     const proc = spawn(cmd, args, {
       stdio: ["pipe", "pipe", "pipe"],
+      signal: abortController?.signal,
       env: {
         ...process.env,
         PI_SKIP_VERSION_CHECK: process.env.PI_SKIP_VERSION_CHECK || "1",
@@ -152,31 +178,45 @@ function runPi(extraArgs: string[], stdinText?: string): Promise<string> {
     let stdout = "";
     let stderr = "";
 
+    function cleanup(): void {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+
+    function fail(err: Error): void {
+      cleanup();
+      reject(err);
+    }
+
     proc.stdout.setEncoding("utf8");
     proc.stderr.setEncoding("utf8");
     proc.stdout.on("data", (chunk: string) => { stdout += chunk; });
     proc.stderr.on("data", (chunk: string) => { stderr += chunk; });
+    proc.stdout.on("error", fail);
+    proc.stderr.on("error", fail);
+    proc.stdin.on("error", fail);
 
-    if (stdinText !== undefined && stdinText !== null) {
-      proc.stdin.write(stdinText);
+    try {
+      if (stdinText !== undefined && stdinText !== null) {
+        proc.stdin.write(stdinText);
+      }
+      proc.stdin.end();
+    } catch (err) {
+      fail(err instanceof Error ? err : new Error(String(err)));
+      return;
     }
-    proc.stdin.end();
 
     proc.on("error", (err: Error) => {
-      reject(new Error(`Failed to spawn pi-coding-agent (${cmd} ${args.join(" ")}): ${err.message}`));
+      if (err.name === "AbortError") {
+        fail(new Error(`pi-coding-agent timed out after ${timeoutMs}ms`));
+      } else {
+        fail(new Error(`Failed to spawn pi-coding-agent (${cmd} ${args.join(" ")}): ${err.message}`));
+      }
     });
 
     proc.on("close", (code: number | null) => {
+      cleanup();
       if (code !== 0) {
-        const err = new Error(`pi-coding-agent exited with code ${code}`) as Error & {
-          stdout: string;
-          stderr: string;
-          code: number | null;
-        };
-        err.stdout = stdout;
-        err.stderr = stderr;
-        err.code = code;
-        reject(err);
+        reject(new PiProcessError(`pi-coding-agent exited with code ${code}`, stdout, stderr, code));
       } else {
         resolve(stdout);
       }
