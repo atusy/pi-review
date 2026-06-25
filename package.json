@@ -1,0 +1,35 @@
+{
+  "name": "pi-review",
+  "version": "0.1.0",
+  "description": "A pi-coding-agent wrapper for multi-aspect code reviews",
+  "main": "bin/pi-review.js",
+  "bin": {
+    "pi-review": "bin/pi-review.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "keywords": [
+    "pi",
+    "pi-coding-agent",
+    "code-review",
+    "cli"
+  ],
+  "author": "",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=0.80.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    }
+  }
+}
