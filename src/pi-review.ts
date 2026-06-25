@@ -9,7 +9,7 @@ import { createRequire } from "module";
 // Types
 // ---------------------------------------------------------------------------
 type RunPi = (extraArgs: string[], stdinText?: string) => Promise<string>;
-type GenerateAspects = (request: string, limit: string | null, globalTokens: string[]) => Promise<string[]>;
+type GeneratePrompts = (request: string, limit: string | null, globalTokens: string[]) => Promise<string[]>;
 type RunOrchestrate = (messages: string[], globalTokens: string[]) => Promise<string>;
 type ParseArgs = (argv: string[]) => ParseResult;
 
@@ -31,7 +31,7 @@ interface ReviewResult {
 
 interface Api {
   parseArgs: ParseArgs;
-  generateAspects: GenerateAspects;
+  generatePrompts: GeneratePrompts;
   runOrchestrate: RunOrchestrate;
   runPi: RunPi;
 }
@@ -445,7 +445,7 @@ function parseArgs(argv: string[]): ParseResult {
 // ---------------------------------------------------------------------------
 // Core logic
 // ---------------------------------------------------------------------------
-async function generateAspects(request: string, limit: string | null, globalTokens: string[]): Promise<string[]> {
+async function generatePrompts(request: string, limit: string | null, globalTokens: string[]): Promise<string[]> {
   if (limit === null) {
     throw new Error("exec requires --limit <N>");
   }
@@ -454,28 +454,47 @@ async function generateAspects(request: string, limit: string | null, globalToke
     throw new Error(`--limit must be a positive integer, got: ${limit}`);
   }
 
-  const prompt = [
-    `Create up to ${n} independent review aspects for the following request.`,
-    `Describe each aspect in a single line without numbering or bullet symbols.`,
-    `No extra explanation is needed.`,
+  const instruction = [
+    `You are preparing independent review prompts for a code review.`,
+    `Given the request below, produce up to ${n} self-contained review prompts.`,
+    `Each prompt must include enough context so that a reviewer can evaluate the codebase without seeing the other prompts.`,
+    `Prompts may span multiple lines.`,
+    `Output the result as a JSON array of strings, with no markdown, no code fences, and no extra text.`,
+    `Example: ["Review error handling in src/index.ts", "Check for unsafe casts in TypeScript files"]`,
     "",
     `Request: ${request}`,
   ].join("\n");
 
-  const output = await api.runPi([...globalTokens, "-p", prompt]);
-
-  const bulletPattern = /^\s*(?:[-*]\s+|\d+(?:[.)]\s+|\s*[.)]\s+))\s*/;
-  const aspects = output
-    .split("\n")
-    .map((line) => line.replace(bulletPattern, "").trim())
-    .filter((line) => line.length > 0)
-    .slice(0, n);
-
-  if (aspects.length === 0) {
-    aspects.push(request);
+  const maxRetries = 10;
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    const output = await api.runPi([...globalTokens, "-p", instruction]);
+    const parsed = parsePromptArray(output);
+    if (parsed) {
+      return parsed.slice(0, n);
+    }
   }
 
-  return aspects;
+  // Fallback to the original request if the model never returns valid JSON.
+  return [request];
+}
+
+function parsePromptArray(output: string): string[] | null {
+  // Extract the first JSON array from the output.
+  const match = output.match(/\[[\s\S]*?\]/);
+  if (!match) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(match[0]);
+    if (!Array.isArray(parsed)) {
+      return null;
+    }
+    const prompts = parsed.filter((item): item is string => typeof item === "string");
+    return prompts.length > 0 ? prompts : null;
+  } catch {
+    return null;
+  }
 }
 
 async function runOrchestrate(messages: string[], globalTokens: string[]): Promise<string> {
@@ -564,8 +583,8 @@ async function main(): Promise<void> {
       if (!request) {
         throw new Error("exec requires a review message");
       }
-      const aspects = await generateAspects(request, limit, globalTokens);
-      const report = await runOrchestrate(aspects, globalTokens);
+      const prompts = await generatePrompts(request, limit, globalTokens);
+      const report = await runOrchestrate(prompts, globalTokens);
       console.log(report);
     } else if (subcommand === "orchestrate") {
       const report = await runOrchestrate(messages, globalTokens);
@@ -584,12 +603,12 @@ async function main(): Promise<void> {
 
 api = {
   parseArgs,
-  generateAspects,
+  generatePrompts,
   runOrchestrate,
   runPi,
 };
 
-export { parseArgs, generateAspects, runOrchestrate, runPi };
+export { parseArgs, generatePrompts, runOrchestrate, runPi };
 export default api;
 
 if (require.main === module) {

@@ -6,25 +6,52 @@ import api from "../pi-review";
 
 const originalRunPi = api.runPi;
 
-test("generateAspects parses model output", async () => {
+test("generatePrompts parses JSON array", async () => {
   api.runPi = async () => {
-    return "1. Security\n2. Performance\n3. 3D secure auth\n";
+    return '["Review security", "Review performance", "3D secure auth"]\n';
   };
   try {
-    const aspects = await api.generateAspects("review", "3", []);
-    assert.deepEqual(aspects, ["Security", "Performance", "3D secure auth"]);
+    const prompts = await api.generatePrompts("review", "3", []);
+    assert.deepEqual(prompts, ["Review security", "Review performance", "3D secure auth"]);
   } finally {
     api.runPi = originalRunPi;
   }
 });
 
-test("generateAspects truncates to limit", async () => {
+test("generatePrompts truncates to limit", async () => {
   api.runPi = async () => {
-    return "A\nB\nC\nD\nE\n";
+    return '["A", "B", "C", "D", "E"]\n';
   };
   try {
-    const aspects = await api.generateAspects("review", "2", []);
-    assert.deepEqual(aspects, ["A", "B"]);
+    const prompts = await api.generatePrompts("review", "2", []);
+    assert.deepEqual(prompts, ["A", "B"]);
+  } finally {
+    api.runPi = originalRunPi;
+  }
+});
+
+test("generatePrompts retries on invalid JSON", async () => {
+  let calls = 0;
+  api.runPi = async () => {
+    calls++;
+    return calls < 3 ? "invalid json" : '["valid prompt"]';
+  };
+  try {
+    const prompts = await api.generatePrompts("review", "2", []);
+    assert.deepEqual(prompts, ["valid prompt"]);
+    assert.equal(calls, 3);
+  } finally {
+    api.runPi = originalRunPi;
+  }
+});
+
+test("generatePrompts falls back to original request after exhausting retries", async () => {
+  api.runPi = async () => {
+    return "still invalid";
+  };
+  try {
+    const prompts = await api.generatePrompts("original request", "2", []);
+    assert.deepEqual(prompts, ["original request"]);
   } finally {
     api.runPi = originalRunPi;
   }
