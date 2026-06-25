@@ -2,15 +2,18 @@
   "name": "pi-review",
   "version": "0.1.0",
   "description": "A pi-coding-agent wrapper for multi-aspect code reviews",
-  "main": "bin/pi-review.js",
+  "main": "dist/pi-review.js",
+  "types": "dist/pi-review.d.ts",
   "bin": {
-    "pi-review": "bin/pi-review.js"
+    "pi-review": "dist/pi-review.js"
   },
   "scripts": {
-    "test": "node --test"
+    "build": "tsc",
+    "prepublishOnly": "npm run build",
+    "test": "npm run build && node --test dist/test/**/*.test.js"
   },
   "files": [
-    "bin",
+    "dist",
     "README.md"
   ],
   "keywords": [
@@ -31,5 +34,9 @@
     "@earendil-works/pi-coding-agent": {
       "optional": true
     }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
   }
 }

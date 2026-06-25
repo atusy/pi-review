@@ -1,8 +1,8 @@
 "use strict";
 
-const test = require("node:test");
-const assert = require("node:assert");
-const { parseArgs } = require("../bin/pi-review.js");
+import test from "node:test";
+import assert from "node:assert";
+import { parseArgs } from "../pi-review";
 
 test("global options before subcommand", () => {
   const parsed = parseArgs([

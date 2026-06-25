@@ -1,17 +1,45 @@
 #!/usr/bin/env node
 "use strict";
 
-const { spawn } = require("child_process");
-const path = require("path");
-const { createRequire } = require("module");
+import { spawn } from "child_process";
+import * as path from "path";
+import { createRequire } from "module";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+type RunPi = (extraArgs: string[], stdinText?: string) => Promise<string>;
+type GenerateAspects = (request: string, limit: string | null, globalTokens: string[]) => Promise<string[]>;
+type RunOrchestrate = (messages: string[], globalTokens: string[]) => Promise<string>;
+type ParseArgs = (argv: string[]) => ParseResult;
+
+interface ParseResult {
+  globalTokens: string[];
+  subcommand: string | null;
+  limit: string | null;
+  messages: string[];
+}
+
+interface ReviewResult {
+  index: number;
+  message: string;
+  output: string;
+}
+
+interface Api {
+  parseArgs: ParseArgs;
+  generateAspects: GenerateAspects;
+  runOrchestrate: RunOrchestrate;
+  runPi: RunPi;
+}
 
 // Shared API object so internal calls can be stubbed in tests.
-const api = {};
+const api: Partial<Api> = {};
 
 // ---------------------------------------------------------------------------
 // Option sets (based on pi-coding-agent CLI)
 // ---------------------------------------------------------------------------
-const PI_BOOLEAN_OPTIONS = new Set([
+const PI_BOOLEAN_OPTIONS: ReadonlySet<string> = new Set([
   "-p", "--print",
   "-c", "--continue",
   "-r", "--resume",
@@ -30,7 +58,7 @@ const PI_BOOLEAN_OPTIONS = new Set([
   "-v", "--version",
 ]);
 
-const PI_VALUED_OPTIONS = new Set([
+const PI_VALUED_OPTIONS: ReadonlySet<string> = new Set([
   "--mode",
   "--export",
   "--provider",
@@ -54,12 +82,12 @@ const PI_VALUED_OPTIONS = new Set([
   "--session-id",
 ]);
 
-const PI_REVIEW_VALUED_OPTIONS = new Set(["--limit", "--session-id"]);
+const PI_REVIEW_VALUED_OPTIONS: ReadonlySet<string> = new Set(["--limit", "--session-id"]);
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function escapeXml(text) {
+function escapeXml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -68,23 +96,24 @@ function escapeXml(text) {
     .replace(/'/g, "&apos;");
 }
 
-function isValuedPiOption(name) {
+function isValuedPiOption(name: string): boolean {
   return PI_VALUED_OPTIONS.has(name) || PI_REVIEW_VALUED_OPTIONS.has(name);
 }
 
-function isBooleanPiOption(name) {
+function isBooleanPiOption(name: string): boolean {
   return PI_BOOLEAN_OPTIONS.has(name);
 }
 
-function findPiBin() {
+function findPiBin(): string {
   if (process.env.PI_REVIEW_PI_BIN) {
     return process.env.PI_REVIEW_PI_BIN;
   }
 
   try {
     const req = createRequire(__filename);
-    const pkgPath = req.resolve("@earendil-works/pi-coding-agent/package.json");
-    const pkg = req(pkgPath);
+    const pkgPath = req.resolve("@earendil-works/pi-coding-agent/package.json") as string;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const pkg = req(pkgPath) as { bin?: { pi?: string } };
     if (pkg.bin && pkg.bin.pi) {
       return path.resolve(path.dirname(pkgPath), pkg.bin.pi);
     }
@@ -95,7 +124,7 @@ function findPiBin() {
   return "pi";
 }
 
-function getPiCommand() {
+function getPiCommand(): { cmd: string; baseArgs: string[] } {
   const bin = findPiBin();
   const ext = path.extname(bin).toLowerCase();
   if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
@@ -104,7 +133,7 @@ function getPiCommand() {
   return { cmd: bin, baseArgs: [] };
 }
 
-function runPi(extraArgs, stdinText) {
+function runPi(extraArgs: string[], stdinText?: string): Promise<string> {
   const { cmd, baseArgs } = getPiCommand();
   const args = [...baseArgs, ...extraArgs];
 
@@ -122,21 +151,25 @@ function runPi(extraArgs, stdinText) {
 
     proc.stdout.setEncoding("utf8");
     proc.stderr.setEncoding("utf8");
-    proc.stdout.on("data", (chunk) => { stdout += chunk; });
-    proc.stderr.on("data", (chunk) => { stderr += chunk; });
+    proc.stdout.on("data", (chunk: string) => { stdout += chunk; });
+    proc.stderr.on("data", (chunk: string) => { stderr += chunk; });
 
     if (stdinText !== undefined && stdinText !== null) {
       proc.stdin.write(stdinText);
     }
     proc.stdin.end();
 
-    proc.on("error", (err) => {
+    proc.on("error", (err: Error) => {
       reject(new Error(`Failed to spawn pi-coding-agent (${cmd} ${args.join(" ")}): ${err.message}`));
     });
 
-    proc.on("close", (code) => {
+    proc.on("close", (code: number | null) => {
       if (code !== 0) {
-        const err = new Error(`pi-coding-agent exited with code ${code}`);
+        const err = new Error(`pi-coding-agent exited with code ${code}`) as Error & {
+          stdout: string;
+          stderr: string;
+          code: number | null;
+        };
         err.stdout = stdout;
         err.stderr = stderr;
         err.code = code;
@@ -148,7 +181,7 @@ function runPi(extraArgs, stdinText) {
   });
 }
 
-function showHelp() {
+function showHelp(): void {
   console.log(`Usage: pi-review [global-options] <subcommand> [args]
 
 A wrapper around pi-coding-agent for multi-aspect code reviews.
@@ -176,7 +209,7 @@ Environment:
 `);
 }
 
-function showSubcommandHelp(subcommand) {
+function showSubcommandHelp(subcommand: string): void {
   if (subcommand === "exec") {
     console.log(`Usage: pi-review [global-options] exec --limit <N> <msg>
 
@@ -196,8 +229,14 @@ fact-checked consolidated report.
 // ---------------------------------------------------------------------------
 // Argument parser
 // ---------------------------------------------------------------------------
-function parseOption(token, nextToken) {
-  // Handles --key=value, --key, -k, -k=value
+interface ParsedOption {
+  name: string;
+  value: string | undefined;
+  consumedNext: boolean;
+  hasValue: boolean;
+}
+
+function parseOption(token: string, nextToken: string | undefined): ParsedOption {
   const eq = token.indexOf("=");
   if (eq !== -1) {
     const name = token.slice(0, eq);
@@ -212,17 +251,22 @@ function parseOption(token, nextToken) {
   return { name: token, value: undefined, consumedNext: false, hasValue: false };
 }
 
-function parseArgs(argv) {
-  const globalTokens = [];
-  let subcommand = null;
-  let limit = null;
-  let limitCandidate = null;
-  const messages = [];
+interface Expecting {
+  name: string;
+  target: "global" | "sub";
+}
+
+function parseArgs(argv: string[]): ParseResult {
+  const globalTokens: string[] = [];
+  let subcommand: string | null = null;
+  let limit: string | null = null;
+  let limitCandidate: string | null = null;
+  const messages: string[] = [];
 
   let i = 0;
-  let expecting = null; // { name: string, target: 'global' | 'sub' }
+  let expecting: Expecting | null = null;
 
-  function pushGlobal(name, value) {
+  function pushGlobal(name: string, value: string): void {
     // Map --session / --session-id to --fork
     if (name === "--session" || name === "--session-id") {
       globalTokens.push("--fork", value);
@@ -231,7 +275,7 @@ function parseArgs(argv) {
     }
   }
 
-  function setLimitCandidate(value) {
+  function setLimitCandidate(value: string): void {
     limitCandidate = value;
     if (subcommand === "exec") {
       limit = value;
@@ -271,15 +315,13 @@ function parseArgs(argv) {
       const parsed = parseOption(tok, next);
 
       if (parsed.hasValue) {
-        // Value is either inline (--foo=bar) or from the next token
         if (parsed.name === "--limit") {
-          setLimitCandidate(parsed.value);
+          setLimitCandidate(parsed.value!);
         } else {
-          pushGlobal(parsed.name, parsed.value);
+          pushGlobal(parsed.name, parsed.value!);
         }
         i += parsed.consumedNext ? 2 : 1;
       } else {
-        // No value yet; determine if it needs a value
         if (parsed.name === "-h" || parsed.name === "--help") {
           if (subcommand) showSubcommandHelp(subcommand);
           else showHelp();
@@ -288,14 +330,14 @@ function parseArgs(argv) {
 
         if (parsed.name === "--limit") {
           expecting = { name: "--limit", target: "sub" };
+          i++;
         } else if (isValuedPiOption(parsed.name)) {
           expecting = { name: parsed.name, target: "global" };
+          i++;
         } else if (isBooleanPiOption(parsed.name)) {
           globalTokens.push(parsed.name);
           i++;
         } else {
-          // Unknown option: if the next token looks like a value, consume it;
-          // otherwise assume it is a boolean flag and forward as-is.
           if (next !== undefined && !next.startsWith("-")) {
             globalTokens.push(parsed.name, next);
             i += 2;
@@ -321,10 +363,8 @@ function parseArgs(argv) {
       continue;
     }
 
-    // After subcommand: first positional starts the message list
     messages.push(tok);
     i++;
-    // Continue collecting remaining tokens as messages
     while (i < argv.length) {
       messages.push(argv[i]);
       i++;
@@ -346,7 +386,7 @@ function parseArgs(argv) {
 // ---------------------------------------------------------------------------
 // Core logic
 // ---------------------------------------------------------------------------
-async function generateAspects(request, limit, globalTokens) {
+async function generateAspects(request: string, limit: string | null, globalTokens: string[]): Promise<string[]> {
   if (limit === null || limit === undefined) {
     throw new Error("exec requires --limit <N>");
   }
@@ -359,11 +399,11 @@ async function generateAspects(request, limit, globalTokens) {
     `コードレビューを実施するにあたり、以下の指示から最大${n}個の独立した観点を作成してください。`,
     `各観点は1行で簡潔に記述し、番号や箇条書き記号は付けないでください。`,
     `余計な説明は不要です。`,
-    ``,
+    "",
     `指示: ${request}`,
   ].join("\n");
 
-  const output = await api.runPi([...globalTokens, "-p", prompt]);
+  const output = await (api.runPi as RunPi)([...globalTokens, "-p", prompt]);
 
   const aspects = output
     .split("\n")
@@ -372,21 +412,20 @@ async function generateAspects(request, limit, globalTokens) {
     .slice(0, n);
 
   if (aspects.length === 0) {
-    // Fallback to the original request if the model returns nothing usable
     aspects.push(request);
   }
 
   return aspects;
 }
 
-async function runOrchestrate(messages, globalTokens) {
+async function runOrchestrate(messages: string[], globalTokens: string[]): Promise<string> {
   if (!messages || messages.length === 0) {
     throw new Error("orchestrate requires at least one review message");
   }
 
-  const reviewResults = await Promise.all(
+  const reviewResults: ReviewResult[] = await Promise.all(
     messages.map(async (msg, idx) => {
-      const output = await api.runPi([...globalTokens, "-p", msg]);
+      const output = await (api.runPi as RunPi)([...globalTokens, "-p", msg]);
       return { index: idx + 1, message: msg, output: output.trim() };
     })
   );
@@ -405,22 +444,22 @@ async function runOrchestrate(messages, globalTokens) {
     `各観点のレビュー内容が正確であるか、コードベースと照らしてファクトチェックし、`,
     `誤り・過不足・矛盾があれば指摘してください。`,
     `その上で、重要な指摘を整理した統合レポートを作成してください。`,
-    ``,
+    "",
     `<reviews>`,
     sections,
     `</reviews>`,
-    ``,
+    "",
     `回答は日本語でお願いします。`,
   ].join("\n");
 
-  const report = await api.runPi([...globalTokens, "-p", factCheckPrompt]);
+  const report = await (api.runPi as RunPi)([...globalTokens, "-p", factCheckPrompt]);
   return report.trim();
 }
 
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
-async function main() {
+async function main(): Promise<void> {
   const argv = process.argv.slice(2);
 
   if (argv.length === 0 || argv.includes("-h") || argv.includes("--help")) {
@@ -428,11 +467,11 @@ async function main() {
     process.exit(0);
   }
 
-  let parsed;
+  let parsed: ParseResult;
   try {
     parsed = parseArgs(argv);
   } catch (err) {
-    console.error(`Error: ${err.message}`);
+    console.error(`Error: ${(err as Error).message}`);
     showHelp();
     process.exit(1);
   }
@@ -461,20 +500,21 @@ async function main() {
       throw new Error(`Unknown subcommand: ${subcommand}`);
     }
   } catch (err) {
-    console.error(`Error: ${err.message}`);
-    if (err.stderr) {
-      console.error(err.stderr);
+    console.error(`Error: ${(err as Error).message}`);
+    if ((err as { stderr?: string }).stderr) {
+      console.error((err as { stderr: string }).stderr);
     }
     process.exit(1);
   }
 }
 
-api.parseArgs = parseArgs;
-api.generateAspects = generateAspects;
-api.runOrchestrate = runOrchestrate;
-api.runPi = runPi;
+(api as Api).parseArgs = parseArgs;
+(api as Api).generateAspects = generateAspects;
+(api as Api).runOrchestrate = runOrchestrate;
+(api as Api).runPi = runPi;
 
-module.exports = api;
+export { parseArgs, generateAspects, runOrchestrate, runPi };
+export default api as Api;
 
 if (require.main === module) {
   main();
