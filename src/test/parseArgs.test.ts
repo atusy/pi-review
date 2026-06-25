@@ -12,6 +12,8 @@ test("global options before subcommand", () => {
     "--limit", "3",
     "review this code",
   ]);
+  assert.equal(parsed.kind, "args");
+  if (parsed.kind !== "args") return;
   assert.equal(parsed.subcommand, "exec");
   assert.equal(parsed.limit, "3");
   assert.deepEqual(parsed.messages, ["review this code"]);
@@ -25,6 +27,8 @@ test("global options after subcommand", () => {
     "--provider", "openai",
     "review this",
   ]);
+  assert.equal(parsed.kind, "args");
+  if (parsed.kind !== "args") return;
   assert.deepEqual(parsed.globalTokens, ["--provider", "openai"]);
   assert.equal(parsed.limit, "2");
   assert.deepEqual(parsed.messages, ["review this"]);
@@ -37,6 +41,8 @@ test("--session is mapped to --fork", () => {
     "aspect one",
     "aspect two",
   ]);
+  assert.equal(parsed.kind, "args");
+  if (parsed.kind !== "args") return;
   assert.deepEqual(parsed.globalTokens, ["--fork", "abc-123"]);
   assert.deepEqual(parsed.messages, ["aspect one", "aspect two"]);
 });
@@ -48,6 +54,8 @@ test("--session-id is mapped to --fork", () => {
     "--limit", "1",
     "review",
   ]);
+  assert.equal(parsed.kind, "args");
+  if (parsed.kind !== "args") return;
   assert.deepEqual(parsed.globalTokens, ["--fork", "xyz"]);
   assert.equal(parsed.limit, "1");
 });
@@ -59,6 +67,8 @@ test("orchestrate with multiple messages", () => {
     "check performance",
     "check style",
   ]);
+  assert.equal(parsed.kind, "args");
+  if (parsed.kind !== "args") return;
   assert.deepEqual(parsed.messages, [
     "check security",
     "check performance",
@@ -72,6 +82,8 @@ test("--limit before subcommand is accepted for exec", () => {
     "exec",
     "review",
   ]);
+  assert.equal(parsed.kind, "args");
+  if (parsed.kind !== "args") return;
   assert.equal(parsed.subcommand, "exec");
   assert.equal(parsed.limit, "4");
 });
@@ -91,5 +103,7 @@ test("messages can start with - after -- separator", () => {
     "-unusual message",
     "--another",
   ]);
+  assert.equal(parsed.kind, "args");
+  if (parsed.kind !== "args") return;
   assert.deepEqual(parsed.messages, ["-unusual message", "--another"]);
 });

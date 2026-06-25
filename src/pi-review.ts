@@ -13,12 +13,15 @@ type GenerateAspects = (request: string, limit: string | null, globalTokens: str
 type RunOrchestrate = (messages: string[], globalTokens: string[]) => Promise<string>;
 type ParseArgs = (argv: string[]) => ParseResult;
 
-interface ParseResult {
-  globalTokens: string[];
-  subcommand: string | null;
-  limit: string | null;
-  messages: string[];
-}
+type ParseResult =
+  | { kind: "help"; subcommand: string | null }
+  | {
+      kind: "args";
+      globalTokens: string[];
+      subcommand: string;
+      limit: string | null;
+      messages: string[];
+    };
 
 interface ReviewResult {
   index: number;
@@ -34,7 +37,7 @@ interface Api {
 }
 
 // Shared API object so internal calls can be stubbed in tests.
-const api: Partial<Api> = {};
+let api: Api;
 
 // ---------------------------------------------------------------------------
 // Option sets (based on pi-coding-agent CLI)
@@ -229,11 +232,12 @@ fact-checked consolidated report.
 // ---------------------------------------------------------------------------
 // Argument parser
 // ---------------------------------------------------------------------------
-interface ParsedOption {
-  name: string;
-  value: string | undefined;
-  consumedNext: boolean;
-  hasValue: boolean;
+type ParsedOption =
+  | { name: string; value: string; consumedNext: boolean; hasValue: true }
+  | { name: string; value: undefined; consumedNext: false; hasValue: false };
+
+function isHelpFlag(name: string): boolean {
+  return name === "-h" || name === "--help";
 }
 
 function parseOption(token: string, nextToken: string | undefined): ParsedOption {
@@ -244,7 +248,7 @@ function parseOption(token: string, nextToken: string | undefined): ParsedOption
     return { name, value, consumedNext: false, hasValue: true };
   }
 
-  if (isValuedPiOption(token)) {
+  if (isValuedPiOption(token) && nextToken !== undefined) {
     return { name: token, value: nextToken, consumedNext: true, hasValue: true };
   }
 
@@ -314,20 +318,18 @@ function parseArgs(argv: string[]): ParseResult {
       const next = i + 1 < argv.length ? argv[i + 1] : undefined;
       const parsed = parseOption(tok, next);
 
+      if (isHelpFlag(parsed.name)) {
+        return { kind: "help", subcommand };
+      }
+
       if (parsed.hasValue) {
         if (parsed.name === "--limit") {
-          setLimitCandidate(parsed.value!);
+          setLimitCandidate(parsed.value);
         } else {
-          pushGlobal(parsed.name, parsed.value!);
+          pushGlobal(parsed.name, parsed.value);
         }
         i += parsed.consumedNext ? 2 : 1;
       } else {
-        if (parsed.name === "-h" || parsed.name === "--help") {
-          if (subcommand) showSubcommandHelp(subcommand);
-          else showHelp();
-          process.exit(0);
-        }
-
         if (parsed.name === "--limit") {
           expecting = { name: "--limit", target: "sub" };
           i++;
@@ -380,14 +382,18 @@ function parseArgs(argv: string[]): ParseResult {
     throw new Error("--limit is only valid with the exec subcommand");
   }
 
-  return { globalTokens, subcommand, limit, messages };
+  if (!subcommand) {
+    throw new Error("subcommand is required");
+  }
+
+  return { kind: "args", globalTokens, subcommand, limit, messages };
 }
 
 // ---------------------------------------------------------------------------
 // Core logic
 // ---------------------------------------------------------------------------
 async function generateAspects(request: string, limit: string | null, globalTokens: string[]): Promise<string[]> {
-  if (limit === null || limit === undefined) {
+  if (limit === null) {
     throw new Error("exec requires --limit <N>");
   }
   const n = Number(limit);
@@ -403,7 +409,7 @@ async function generateAspects(request: string, limit: string | null, globalToke
     `Request: ${request}`,
   ].join("\n");
 
-  const output = await (api.runPi as RunPi)([...globalTokens, "-p", prompt]);
+  const output = await api.runPi([...globalTokens, "-p", prompt]);
 
   const aspects = output
     .split("\n")
@@ -425,7 +431,7 @@ async function runOrchestrate(messages: string[], globalTokens: string[]): Promi
 
   const reviewResults: ReviewResult[] = await Promise.all(
     messages.map(async (msg, idx) => {
-      const output = await (api.runPi as RunPi)([...globalTokens, "-p", msg]);
+      const output = await api.runPi([...globalTokens, "-p", msg]);
       return { index: idx + 1, message: msg, output: output.trim() };
     })
   );
@@ -451,37 +457,36 @@ async function runOrchestrate(messages: string[], globalTokens: string[]): Promi
     `Please answer in English.`,
   ].join("\n");
 
-  const report = await (api.runPi as RunPi)([...globalTokens, "-p", factCheckPrompt]);
+  const report = await api.runPi([...globalTokens, "-p", factCheckPrompt]);
   return report.trim();
 }
 
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
-
-  if (argv.length === 0 || argv.includes("-h") || argv.includes("--help")) {
-    showHelp();
-    process.exit(0);
-  }
 
   let parsed: ParseResult;
   try {
     parsed = parseArgs(argv);
   } catch (err) {
-    console.error(`Error: ${(err as Error).message}`);
+    console.error(`Error: ${getErrorMessage(err)}`);
     showHelp();
     process.exit(1);
+  }
+
+  if (parsed.kind === "help") {
+    if (parsed.subcommand) showSubcommandHelp(parsed.subcommand);
+    else showHelp();
+    process.exit(0);
   }
 
   const { globalTokens, subcommand, limit, messages } = parsed;
-
-  if (!subcommand) {
-    console.error("Error: subcommand is required");
-    showHelp();
-    process.exit(1);
-  }
 
   try {
     if (subcommand === "exec") {
@@ -499,21 +504,23 @@ async function main(): Promise<void> {
       throw new Error(`Unknown subcommand: ${subcommand}`);
     }
   } catch (err) {
-    console.error(`Error: ${(err as Error).message}`);
-    if ((err as { stderr?: string }).stderr) {
-      console.error((err as { stderr: string }).stderr);
+    console.error(`Error: ${getErrorMessage(err)}`);
+    if (err && typeof err === "object" && "stderr" in err && typeof err.stderr === "string") {
+      console.error(err.stderr);
     }
     process.exit(1);
   }
 }
 
-(api as Api).parseArgs = parseArgs;
-(api as Api).generateAspects = generateAspects;
-(api as Api).runOrchestrate = runOrchestrate;
-(api as Api).runPi = runPi;
+api = {
+  parseArgs,
+  generateAspects,
+  runOrchestrate,
+  runPi,
+};
 
 export { parseArgs, generateAspects, runOrchestrate, runPi };
-export default api as Api;
+export default api;
 
 if (require.main === module) {
   main();
