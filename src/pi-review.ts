@@ -288,7 +288,7 @@ function parseOption(token: string, nextToken: string | undefined): ParsedOption
     return { name, value, consumedNext: false, hasValue: true };
   }
 
-  if (isValuedPiOption(token) && nextToken !== undefined) {
+  if (isValuedPiOption(token) && nextToken !== undefined && !nextToken.startsWith("-")) {
     return { name: token, value: nextToken, consumedNext: true, hasValue: true };
   }
 
@@ -330,6 +330,9 @@ function parseArgs(argv: string[]): ParseResult {
     const tok = argv[i];
 
     if (expecting) {
+      if (tok.startsWith("-")) {
+        throw new Error(`Missing value for option ${expecting.name}`);
+      }
       const val = tok;
       if (expecting.target === "sub" && expecting.name === "--limit") {
         setLimitCandidate(val);
@@ -451,9 +454,10 @@ async function generateAspects(request: string, limit: string | null, globalToke
 
   const output = await api.runPi([...globalTokens, "-p", prompt]);
 
+  const bulletPattern = /^\s*(?:[-*]\s+|\d+(?:[.)]\s+|\s*[.)]\s+))\s*/;
   const aspects = output
     .split("\n")
-    .map((line) => line.replace(/^[-*\d.)\s]+/, "").trim())
+    .map((line) => line.replace(bulletPattern, "").trim())
     .filter((line) => line.length > 0)
     .slice(0, n);
 

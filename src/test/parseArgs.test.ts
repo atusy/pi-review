@@ -96,6 +96,32 @@ test("--limit with orchestrate is rejected", () => {
   ]), /exec subcommand/);
 });
 
+test("inline valued option works", () => {
+  const parsed = parseArgs([
+    "--provider=openai",
+    "exec",
+    "--limit", "1",
+    "review",
+  ]);
+  assert.equal(parsed.kind, "args");
+  if (parsed.kind !== "args") return;
+  assert.deepEqual(parsed.globalTokens, ["--provider", "openai"]);
+});
+
+test("valued option cannot swallow another flag as its value", () => {
+  assert.throws(() => parseArgs([
+    "--provider",
+    "--model", "openai",
+    "exec",
+    "--limit", "1",
+    "review",
+  ]), /Missing value for option --provider/);
+});
+
+test("unknown subcommand is rejected", () => {
+  assert.throws(() => parseArgs(["foo"]), /Unknown subcommand/);
+});
+
 test("messages can start with - after -- separator", () => {
   const parsed = parseArgs([
     "orchestrate",

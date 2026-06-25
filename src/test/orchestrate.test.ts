@@ -8,11 +8,11 @@ const originalRunPi = api.runPi;
 
 test("generateAspects parses model output", async () => {
   api.runPi = async () => {
-    return "1. Security\n2. Performance\n3. Readability\n";
+    return "1. Security\n2. Performance\n3. 3D secure auth\n";
   };
   try {
     const aspects = await api.generateAspects("review", "3", []);
-    assert.deepEqual(aspects, ["Security", "Performance", "Readability"]);
+    assert.deepEqual(aspects, ["Security", "Performance", "3D secure auth"]);
   } finally {
     api.runPi = originalRunPi;
   }
