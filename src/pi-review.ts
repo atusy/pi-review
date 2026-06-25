@@ -469,12 +469,28 @@ async function runOrchestrate(messages: string[], globalTokens: string[]): Promi
     throw new Error("orchestrate requires at least one review message");
   }
 
-  const reviewResults: ReviewResult[] = await Promise.all(
+  const settled = await Promise.allSettled(
     messages.map(async (msg, idx) => {
       const output = await api.runPi([...globalTokens, "-p", msg]);
       return { index: idx + 1, message: msg, output: output.trim() };
     })
   );
+
+  const reviewResults: ReviewResult[] = [];
+  const failures: string[] = [];
+  for (const result of settled) {
+    if (result.status === "fulfilled") {
+      reviewResults.push(result.value);
+    } else {
+      failures.push(getErrorMessage(result.reason));
+    }
+  }
+
+  if (failures.length > 0) {
+    throw new Error(
+      `One or more independent reviews failed:\n${failures.map((f) => ` - ${f}`).join("\n")}`
+    );
+  }
 
   const sections = reviewResults.map(
     (r) => [
