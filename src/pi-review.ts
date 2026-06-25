@@ -107,6 +107,16 @@ function isBooleanPiOption(name: string): boolean {
   return PI_BOOLEAN_OPTIONS.has(name);
 }
 
+function hasPiBin(value: unknown): value is { bin: { pi: string } } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as Record<string, unknown>).bin === "object" &&
+    (value as Record<string, unknown>).bin !== null &&
+    typeof ((value as Record<string, unknown>).bin as Record<string, unknown>).pi === "string"
+  );
+}
+
 function findPiBin(): string {
   if (process.env.PI_REVIEW_PI_BIN) {
     return process.env.PI_REVIEW_PI_BIN;
@@ -114,10 +124,10 @@ function findPiBin(): string {
 
   try {
     const req = createRequire(__filename);
-    const pkgPath = req.resolve("@earendil-works/pi-coding-agent/package.json") as string;
+    const pkgPath = req.resolve("@earendil-works/pi-coding-agent/package.json");
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const pkg = req(pkgPath) as { bin?: { pi?: string } };
-    if (pkg.bin && pkg.bin.pi) {
+    const pkg = req(pkgPath);
+    if (hasPiBin(pkg)) {
       return path.resolve(path.dirname(pkgPath), pkg.bin.pi);
     }
   } catch {
@@ -565,7 +575,7 @@ async function main(): Promise<void> {
     }
   } catch (err) {
     console.error(`Error: ${getErrorMessage(err)}`);
-    if (err && typeof err === "object" && "stderr" in err && typeof err.stderr === "string") {
+    if (err instanceof PiProcessError && err.stderr) {
       console.error(err.stderr);
     }
     process.exit(1);
