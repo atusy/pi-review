@@ -396,11 +396,11 @@ async function generateAspects(request: string, limit: string | null, globalToke
   }
 
   const prompt = [
-    `コードレビューを実施するにあたり、以下の指示から最大${n}個の独立した観点を作成してください。`,
-    `各観点は1行で簡潔に記述し、番号や箇条書き記号は付けないでください。`,
-    `余計な説明は不要です。`,
+    `Create up to ${n} independent review aspects for the following request.`,
+    `Describe each aspect in a single line without numbering or bullet symbols.`,
+    `No extra explanation is needed.`,
     "",
-    `指示: ${request}`,
+    `Request: ${request}`,
   ].join("\n");
 
   const output = await (api.runPi as RunPi)([...globalTokens, "-p", prompt]);
@@ -440,16 +440,15 @@ async function runOrchestrate(messages: string[], globalTokens: string[]): Promi
   ).join("\n\n");
 
   const factCheckPrompt = [
-    `以下は、複数の独立した観点から実施したコードレビューの結果です。`,
-    `各観点のレビュー内容が正確であるか、コードベースと照らしてファクトチェックし、`,
-    `誤り・過不足・矛盾があれば指摘してください。`,
-    `その上で、重要な指摘を整理した統合レポートを作成してください。`,
+    `Below are the results of code reviews conducted from multiple independent aspects.`,
+    `Fact-check each review against the codebase and point out any errors, omissions, or contradictions.`,
+    `Then produce a consolidated report that organizes the important findings.`,
     "",
     `<reviews>`,
     sections,
     `</reviews>`,
     "",
-    `回答は日本語でお願いします。`,
+    `Please answer in English.`,
   ].join("\n");
 
   const report = await (api.runPi as RunPi)([...globalTokens, "-p", factCheckPrompt]);

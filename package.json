@@ -8,7 +8,7 @@
     "pi-review": "dist/pi-review.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && chmod +x dist/pi-review.js",
     "prepublishOnly": "npm run build",
     "test": "npm run build && node --test dist/test/**/*.test.js"
   },
